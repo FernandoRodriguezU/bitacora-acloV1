@@ -1,180 +1,150 @@
-// src/screens/admin/AdminDashboardScreen.tsx
-import React from "react";
-import { View, Text, TouchableOpacity, ScrollView } from "react-native";
-import { useAuth } from "../../context/AuthContext";
+import React, { useMemo } from "react";
+import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useAuth } from "../../context/AuthContext";
 import { RootStackParamList } from "../../navigation/AppNavigator";
+import { useBitacorasAdmin } from "../../hooks/useBitacora";
+import { useConductoresAdmin } from "../../hooks/useConductores";
+import { useVehiculosAdmin } from "../../hooks/useVehiculos";
+import {
+  AppButton,
+  Card,
+  InfoBox,
+  MetricCard,
+  ScreenHeader,
+  SectionTitle,
+} from "../../components/ui/AppUI";
 
 type Props = NativeStackScreenProps<RootStackParamList, "AdminHome">;
 
 const AdminDashboardScreen: React.FC<Props> = ({ navigation }) => {
   const { user, logout } = useAuth();
+  const { vehiculos, loading: loadingVehiculos } = useVehiculosAdmin();
+  const { conductores, loading: loadingConductores } = useConductoresAdmin();
+  const { bitacoras, loading: loadingBitacoras } = useBitacorasAdmin();
 
-  // Opciones del menú principal
+  const resumen = useMemo(() => {
+    const disponibles = vehiculos.filter((vehiculo) => vehiculo.isDisponible).length;
+    const ocupados = vehiculos.filter(
+      (vehiculo) =>
+        !vehiculo.isDisponible ||
+        vehiculo.estado === "ocupado" ||
+        !!vehiculo.viajeActivoId
+    ).length;
+    const conductoresEnViaje = conductores.filter(
+      (conductor) => conductor.tieneViajeActivo || !!conductor.viajeActivoId
+    ).length;
+    const bitacorasAbiertas = bitacoras.filter(
+      (bitacora) => bitacora.estadoViaje === "enCurso"
+    ).length;
+    const enCurso = Math.max(ocupados, conductoresEnViaje);
+    const pendientesRevision = Math.max(0, bitacorasAbiertas - enCurso);
+    const finalizados = bitacoras.filter((bitacora) => bitacora.estadoViaje === "finalizado").length;
+
+    return { disponibles, ocupados, enCurso, pendientesRevision, finalizados };
+  }, [vehiculos, conductores, bitacoras]);
+
   const menuOptions = [
     {
-      id: 1,
-      title: "Gestión de Vehículos",
-      description: "Administra la flota vehicular",
-      icon: "🚗",
-      color: "bg-blue-500",
+      title: "Gestión de vehículos",
+      description: "Registrar, editar y revisar disponibilidad.",
+      icon: "car-outline" as const,
       route: "AdminGestionVehiculos",
     },
     {
-      id: 2,
-      title: "Historial de Bitácoras",
-      description: "Consulta registros anteriores",
-      icon: "📋",
-      color: "bg-purple-500",
+      title: "Historial de bitácoras",
+      description: "Consultar viajes, aplicar filtros y exportar.",
+      icon: "clipboard-outline" as const,
       route: "AdminHistorialBitacoras",
     },
     {
-      id: 3,
-      title: "Reportes y Estadísticas",
-      description: "Visualiza métricas y análisis",
-      icon: "📊",
-      color: "bg-orange-500",
+      title: "Reportes y estadísticas",
+      description: "Ver indicadores y generar reportes.",
+      icon: "bar-chart-outline" as const,
       route: "AdminReportesEstadisticas",
     },
   ];
 
   return (
-    <View className="flex-1 bg-gray-50">
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-      >
-        {/* Header con gradiente verde */}
-        <View 
-          className="bg-green-600 pt-12 pb-8 px-6 rounded-b-3xl"
-          style={{
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.2,
-            shadowRadius: 8,
-            elevation: 8,
-          }}
+    <View className="flex-1 bg-slate-100">
+      <ScrollView showsVerticalScrollIndicator={false}>
+        <ScreenHeader
+          title="Panel administrativo"
+          subtitle="Resumen operativo"
+          icon="person-circle-outline"
+          tone="green"
         >
-          {/* Avatar y bienvenida */}
-          <View className="flex-row items-center mb-4">
-            <View 
-              className="w-16 h-16 rounded-full bg-white/20 items-center justify-center mr-4"
-              style={{
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 2 },
-                shadowOpacity: 0.15,
-                shadowRadius: 4,
-                elevation: 4,
-              }}
-            >
-              <Text className="text-3xl">👤</Text>
-            </View>
-            <View className="flex-1">
-              <Text className="text-white/80 text-sm font-medium">
-                Bienvenido de nuevo
-              </Text>
-              <Text className="text-white text-xl font-bold mt-1">
-                Administrador
-              </Text>
-            </View>
+          <View className="rounded-xl bg-white/10 p-3">
+            <Text className="text-sm font-medium text-white">{user?.email ?? "Sin correo"}</Text>
           </View>
+        </ScreenHeader>
 
-          {/* Info de usuario */}
-          <View className="bg-white/10 rounded-xl p-3 mt-2">
-            <View className="flex-row items-center">
-              <Text className="text-white/70 text-xs mr-2">📧</Text>
-              <Text className="text-white text-sm font-medium">
-                {user?.email ?? "Sin correo"}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Contenido principal */}
         <View className="px-6 py-6">
-          {/* Título de sección */}
-          <Text className="text-gray-800 text-lg font-bold mb-4">
-            Panel de Control
-          </Text>
+          <SectionTitle
+            title="Estado de la operación"
+            subtitle="Una vista rápida antes de entrar al detalle."
+          />
 
-          {/* Grid de opciones */}
-          <View className="space-y-4">
-            {menuOptions.map((option) => (
-              <TouchableOpacity
-                key={option.id}
-                onPress={() => navigation.navigate(option.route as any)}
-                activeOpacity={0.7}
-                className="bg-white rounded-2xl p-5 flex-row items-center"
-                style={{
-                  shadowColor: '#000',
-                  shadowOffset: { width: 0, height: 2 },
-                  shadowOpacity: 0.1,
-                  shadowRadius: 8,
-                  elevation: 4,
-                }}
-              >
-                {/* Icono con color de fondo */}
-                <View 
-                  className={`w-14 h-14 rounded-xl ${option.color} items-center justify-center mr-4`}
-                  style={{
-                    shadowColor: '#000',
-                    shadowOffset: { width: 0, height: 2 },
-                    shadowOpacity: 0.15,
-                    shadowRadius: 4,
-                    elevation: 3,
-                  }}
-                >
-                  <Text className="text-3xl">{option.icon}</Text>
-                </View>
-
-                {/* Contenido */}
-                <View className="flex-1">
-                  <Text className="text-gray-800 text-base font-bold mb-1">
-                    {option.title}
-                  </Text>
-                  <Text className="text-gray-500 text-sm">
-                    {option.description}
-                  </Text>
-                </View>
-
-                {/* Flecha indicadora */}
-                <Text className="text-gray-400 text-xl ml-2">›</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Botón de cerrar sesión */}
-          <View className="mt-8 mb-6">
-            <TouchableOpacity
-              onPress={logout}
-              activeOpacity={0.7}
-              className="bg-red-500 rounded-xl py-4 items-center justify-center"
-              style={{
-                shadowColor: '#EF4444',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.3,
-                shadowRadius: 8,
-                elevation: 6,
-              }}
-            >
-              <View className="flex-row items-center">
-                <Text className="text-2xl mr-2">🚪</Text>
-                <Text className="text-white text-base font-bold">
-                  Cerrar Sesión
-                </Text>
+          {loadingVehiculos || loadingConductores || loadingBitacoras ? (
+            <View className="mb-5 items-center rounded-xl border border-slate-200 bg-white py-8">
+              <ActivityIndicator color="#047857" />
+              <Text className="mt-3 text-sm text-slate-500">Cargando resumen...</Text>
+            </View>
+          ) : (
+            <>
+              <View className="mb-3 flex-row gap-3">
+                <MetricCard label="Disponibles" value={resumen.disponibles} tone="green" />
+                <MetricCard label="Ocupados" value={resumen.ocupados} tone="amber" />
               </View>
-            </TouchableOpacity>
-          </View>
+              <View className="mb-6 flex-row gap-3">
+                <MetricCard label="En curso" value={resumen.enCurso} tone="blue" />
+                <MetricCard label="Finalizados" value={resumen.finalizados} tone="slate" />
+              </View>
+              {resumen.pendientesRevision > 0 && (
+                <InfoBox
+                  title="Bitácoras pendientes de revisión"
+                  text={`${resumen.pendientesRevision} bitácora(s) figuran como en curso, pero no tienen conductor o vehículo activo asociado. Revisa el historial para cerrarlas o corregirlas.`}
+                  tone="amber"
+                  icon="alert-circle-outline"
+                />
+              )}
+            </>
+          )}
 
-          {/* Footer info */}
-          <View className="items-center py-4">
-            <Text className="text-gray-400 text-xs">
-              Fundación ACLO © 2025
-            </Text>
-            <Text className="text-gray-400 text-xs mt-1">
-              Bitácora Digital v1.0
-            </Text>
-          </View>
+          <SectionTitle title="Accesos principales" subtitle="Elige una sección para continuar." />
+
+          {menuOptions.map((option) => (
+            <TouchableOpacity
+              key={option.route}
+              onPress={() => navigation.navigate(option.route as any)}
+              activeOpacity={0.8}
+            >
+              <Card className="flex-row items-center">
+                <View className="mr-4 h-11 w-11 items-center justify-center rounded-xl bg-emerald-50">
+                  <Ionicons name={option.icon} size={22} color="#047857" />
+                </View>
+                <View className="flex-1">
+                  <Text className="text-base font-bold text-slate-900">{option.title}</Text>
+                  <Text className="mt-1 text-sm text-slate-500">{option.description}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color="#94a3b8" />
+              </Card>
+            </TouchableOpacity>
+          ))}
+
+          <AppButton
+            title="Cerrar sesión"
+            icon="log-out-outline"
+            tone="red"
+            variant="soft"
+            onPress={logout}
+            className="mt-3"
+          />
+
+          <Text className="mt-8 text-center text-xs text-slate-400">
+            Fundación ACLO © 2025 · Bitácora Digital v1.0
+          </Text>
         </View>
       </ScrollView>
     </View>

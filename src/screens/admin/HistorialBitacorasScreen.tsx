@@ -1,46 +1,111 @@
-// src/screens/admin/HistorialBitacorasScreen.tsx
 import React, { useMemo, useState } from "react";
 import {
-  View,
-  Text,
   ActivityIndicator,
-  TextInput,
-  ScrollView,
-  TouchableOpacity,
+  Alert,
   Platform,
+  ScrollView,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { doc, serverTimestamp, updateDoc } from "firebase/firestore";
 import { RootStackParamList } from "../../navigation/AppNavigator";
+import { db } from "../../config/firebaseConfig";
 import { useBitacorasAdmin } from "../../hooks/useBitacora";
 import { useConductoresAdmin } from "../../hooks/useConductores";
 import { useVehiculosAdmin } from "../../hooks/useVehiculos";
 import { Conductor } from "../../types/conductor";
 import { Vehiculo } from "../../types/vehiculo";
 import { Bitacora } from "../../types/bitacora";
-import * as Print from "expo-print";
-import * as Sharing from "expo-sharing";
+import {
+  AppButton,
+  Card,
+  EmptyState,
+  InfoBox,
+  ScreenHeader,
+  SectionTitle,
+  StatusBadge,
+  TextField,
+} from "../../components/ui/AppUI";
+import {
+  buildBitacoraIndividualPdf,
+  buildHistorialBitacorasPdf,
+} from "../../utils/pdfTemplates";
+import { exportPdfFromHtml } from "../../utils/pdfExport";
 
-type Props = NativeStackScreenProps<
-  RootStackParamList,
-  "AdminHistorialBitacoras"
->;
+type Props = NativeStackScreenProps<RootStackParamList, "AdminHistorialBitacoras">;
 
 interface BitacoraEnriquecida extends Bitacora {
   nombreConductor: string;
   vehiculoDescripcion: string;
 }
 
+const Chip = ({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) => (
+  <TouchableOpacity
+    onPress={onPress}
+    activeOpacity={0.8}
+    className={`mr-2 rounded-full border px-4 py-2 ${
+      selected ? "border-emerald-700 bg-emerald-700" : "border-slate-200 bg-white"
+    }`}
+  >
+    <Text className={`text-sm font-semibold ${selected ? "text-white" : "text-slate-700"}`}>
+      {label}
+    </Text>
+  </TouchableOpacity>
+);
+
+const parseFechaFiltro = (value: string, endOfDay = false) => {
+  const text = value.trim();
+  if (!text) return null;
+
+  const ddMmYyyy = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (ddMmYyyy) {
+    const [, day, month, year] = ddMmYyyy;
+    return new Date(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      endOfDay ? 23 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 59 : 0
+    );
+  }
+
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    const [, year, month, day] = iso;
+    return new Date(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      endOfDay ? 23 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 59 : 0
+    );
+  }
+
+  return null;
+};
+
 const HistorialBitacorasScreen: React.FC<Props> = ({ navigation }) => {
   const { bitacoras, loading: loadingBitacoras } = useBitacorasAdmin();
   const { conductores, loading: loadingConductores } = useConductoresAdmin();
   const { vehiculos, loading: loadingVehiculos } = useVehiculosAdmin();
-
-  const [fechaDesde, setFechaDesde] = useState<string>("");
-  const [fechaHasta, setFechaHasta] = useState<string>("");
+  const [fechaDesde, setFechaDesde] = useState("");
+  const [fechaHasta, setFechaHasta] = useState("");
   const [conductorSeleccionadoId, setConductorSeleccionadoId] = useState<string | null>(null);
   const [vehiculoSeleccionadoId, setVehiculoSeleccionadoId] = useState<string | null>(null);
-
-  // Estado para mensajes de éxito/error
+  const [cerrandoBitacoraId, setCerrandoBitacoraId] = useState<string | null>(null);
+  const [exportandoBitacoraId, setExportandoBitacoraId] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<{
     visible: boolean;
     texto: string;
@@ -53,94 +118,62 @@ const HistorialBitacorasScreen: React.FC<Props> = ({ navigation }) => {
 
   const mostrarMensaje = (texto: string, tipo: "success" | "error") => {
     setMensaje({ visible: true, texto, tipo });
-    setTimeout(() => {
-      setMensaje({ visible: false, texto: "", tipo: "success" });
-    }, 3000);
+    setTimeout(() => setMensaje({ visible: false, texto: "", tipo: "success" }), 3000);
   };
 
   const cargando = loadingBitacoras || loadingConductores || loadingVehiculos;
 
   const mapaConductores = useMemo(() => {
     const mapa: Record<string, Conductor> = {};
-    conductores.forEach((c) => {
-      mapa[c.id] = c;
+    conductores.forEach((conductor) => {
+      mapa[conductor.id] = conductor;
     });
     return mapa;
   }, [conductores]);
 
   const mapaVehiculos = useMemo(() => {
     const mapa: Record<string, Vehiculo> = {};
-    vehiculos.forEach((v) => {
-      mapa[v.id] = v;
+    vehiculos.forEach((vehiculo) => {
+      mapa[vehiculo.id] = vehiculo;
     });
     return mapa;
   }, [vehiculos]);
 
-  const bitacorasEnriquecidas: BitacoraEnriquecida[] = useMemo(() => {
-    return bitacoras.map((b) => {
-      const conductor = mapaConductores[b.conductorId];
-      const vehiculo = mapaVehiculos[b.vehiculoId];
+  const bitacorasEnriquecidas: BitacoraEnriquecida[] = useMemo(
+    () =>
+      bitacoras.map((bitacora) => {
+        const conductor = mapaConductores[bitacora.conductorId];
+        const vehiculo = mapaVehiculos[bitacora.vehiculoId];
 
-      const nombreConductor = conductor
-        ? conductor.nombreCompleto
-        : `Conductor (${b.conductorId})`;
-
-      const vehiculoDescripcion = vehiculo
-        ? `${vehiculo.modelo} - ${vehiculo.placa}`
-        : `Vehículo (${b.vehiculoId})`;
-
-      return {
-        ...b,
-        nombreConductor,
-        vehiculoDescripcion,
-      };
-    });
-  }, [bitacoras, mapaConductores, mapaVehiculos]);
+        return {
+          ...bitacora,
+          nombreConductor: conductor
+            ? conductor.nombreCompleto
+            : `Conductor (${bitacora.conductorId})`,
+          vehiculoDescripcion: vehiculo
+            ? `${vehiculo.modelo} - ${vehiculo.placa}`
+            : `Vehículo (${bitacora.vehiculoId})`,
+        };
+      }),
+    [bitacoras, mapaConductores, mapaVehiculos]
+  );
 
   const bitacorasFiltradas = useMemo(() => {
-    let desdeDate: Date | null = null;
-    let hastaDate: Date | null = null;
+    const desdeDate = parseFechaFiltro(fechaDesde);
+    const hastaDate = parseFechaFiltro(fechaHasta, true);
 
-    if (fechaDesde.trim()) {
-      desdeDate = new Date(fechaDesde.trim() + "T00:00:00");
-    }
-    if (fechaHasta.trim()) {
-      hastaDate = new Date(fechaHasta.trim() + "T23:59:59");
-    }
+    return bitacorasEnriquecidas.filter((bitacora) => {
+      if (!bitacora.fechaSalida || !("seconds" in bitacora.fechaSalida)) return false;
+      const fechaSalidaDate = new Date(bitacora.fechaSalida.seconds * 1000);
 
-    return bitacorasEnriquecidas.filter((b) => {
-      if (!b.fechaSalida || !("seconds" in b.fechaSalida)) {
-        return false;
-      }
-
-      const fechaSalidaDate = new Date(b.fechaSalida.seconds * 1000);
-
-      const cumpleDesde = desdeDate ? fechaSalidaDate >= desdeDate : true;
-      const cumpleHasta = hastaDate ? fechaSalidaDate <= hastaDate : true;
-
-      const coincideConductor = conductorSeleccionadoId
-        ? b.conductorId === conductorSeleccionadoId
-        : true;
-
-      const coincideVehiculo = vehiculoSeleccionadoId
-        ? b.vehiculoId === vehiculoSeleccionadoId
-        : true;
-
-      return cumpleDesde && cumpleHasta && coincideConductor && coincideVehiculo;
+      return (
+        (desdeDate ? fechaSalidaDate >= desdeDate : true) &&
+        (hastaDate ? fechaSalidaDate <= hastaDate : true) &&
+        (conductorSeleccionadoId ? bitacora.conductorId === conductorSeleccionadoId : true) &&
+        (vehiculoSeleccionadoId ? bitacora.vehiculoId === vehiculoSeleccionadoId : true)
+      );
     });
-  }, [
-    bitacorasEnriquecidas,
-    fechaDesde,
-    fechaHasta,
-    conductorSeleccionadoId,
-    vehiculoSeleccionadoId,
-  ]);
-
-  const formatearFecha = (ts: any | null) => {
-    if (!ts || !("seconds" in ts)) return "";
-    const date = new Date(ts.seconds * 1000);
-    return date.toLocaleString();
-  };
+  }, [bitacorasEnriquecidas, fechaDesde, fechaHasta, conductorSeleccionadoId, vehiculoSeleccionadoId]);
 
   const nombreConductorSeleccionado =
     conductorSeleccionadoId && mapaConductores[conductorSeleccionadoId]
@@ -149,10 +182,13 @@ const HistorialBitacorasScreen: React.FC<Props> = ({ navigation }) => {
 
   const descripcionVehiculoSeleccionado =
     vehiculoSeleccionadoId && mapaVehiculos[vehiculoSeleccionadoId]
-      ? `${mapaVehiculos[vehiculoSeleccionadoId].modelo} - ${
-          mapaVehiculos[vehiculoSeleccionadoId].placa
-        }`
+      ? `${mapaVehiculos[vehiculoSeleccionadoId].modelo} - ${mapaVehiculos[vehiculoSeleccionadoId].placa}`
       : "Todos";
+
+  const formatearFecha = (ts: any | null) => {
+    if (!ts || !("seconds" in ts)) return "";
+    return new Date(ts.seconds * 1000).toLocaleString("es-BO");
+  };
 
   const handleExportarPDF = async () => {
     if (bitacorasFiltradas.length === 0) {
@@ -161,110 +197,15 @@ const HistorialBitacorasScreen: React.FC<Props> = ({ navigation }) => {
     }
 
     try {
-      const filas = bitacorasFiltradas
-        .map((b) => {
-          const fechaSalida = formatearFecha(b.fechaSalida);
-          const fechaLlegada = b.fechaLlegada ? formatearFecha(b.fechaLlegada) : "";
-          const km = b.kmFin ? `${b.kmInicio} → ${b.kmFin}` : `${b.kmInicio}`;
-          const estado = b.estadoViaje === "enCurso" ? "EN CURSO" : "FINALIZADO";
+      const html = buildHistorialBitacorasPdf({
+        bitacoras: bitacorasFiltradas,
+        fechaDesde,
+        fechaHasta,
+        conductor: nombreConductorSeleccionado,
+        vehiculo: descripcionVehiculoSeleccionado,
+      });
 
-          const combustible =
-            b.combustibleMonto != null ? String(b.combustibleMonto) : "";
-          const factura = b.combustibleFactura ?? "";
-
-          const checklistOk =
-            b.checklistSalida &&
-            b.checklistSalida.licenciaVigente &&
-            b.checklistSalida.herramientasAccesorios &&
-            b.checklistSalida.inspeccionTecnica &&
-            b.checklistSalida.buenEstadoVehiculo;
-
-          const checklistTexto = checklistOk ? "Completo" : "Incompleto";
-
-          return `
-            <tr>
-              <td>${fechaSalida}</td>
-              <td>${fechaLlegada}</td>
-              <td>${b.nombreConductor}</td>
-              <td>${b.vehiculoDescripcion}</td>
-              <td>${b.motivo}</td>
-              <td>${km}</td>
-              <td>${combustible}</td>
-              <td>${factura}</td>
-              <td>${estado}</td>
-              <td>${checklistTexto}</td>
-            </tr>
-          `;
-        })
-        .join("");
-
-      const rangoTexto =
-        (fechaDesde ? `Desde: ${fechaDesde} ` : "") +
-        (fechaHasta ? `Hasta: ${fechaHasta}` : "");
-
-      const filtrosExtra = `
-        <p>
-          <strong>Conductor:</strong> ${nombreConductorSeleccionado}<br/>
-          <strong>Vehículo:</strong> ${descripcionVehiculoSeleccionado}
-        </p>
-      `;
-
-      const html = `
-        <html>
-          <head>
-            <meta charset="utf-8" />
-            <style>
-              body { font-family: Arial, sans-serif; padding: 16px; }
-              h1 { font-size: 20px; }
-              h2 { font-size: 16px; margin-top: 16px; }
-              table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-              th, td { border: 1px solid #000; font-size: 10px; padding: 4px; text-align: left; }
-              th { background-color: #eee; }
-            </style>
-          </head>
-          <body>
-            <h1>Historial de bitácoras</h1>
-            <p>${rangoTexto || "Sin rango de fechas (todas las bitácoras)"}</p>
-            ${filtrosExtra}
-
-            <h2>Detalle de bitácoras</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Fecha salida</th>
-                  <th>Fecha llegada</th>
-                  <th>Conductor</th>
-                  <th>Vehículo</th>
-                  <th>Motivo</th>
-                  <th>KM</th>
-                  <th>Combustible</th>
-                  <th>Nº factura</th>
-                  <th>Estado</th>
-                  <th>Checklist</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${filas}
-              </tbody>
-            </table>
-          </body>
-        </html>
-      `;
-
-      const file = await Print.printToFileAsync({ html });
-
-      if (Platform.OS === "web") {
-        // @ts-ignore
-        window.open(file.uri, "_blank");
-      } else {
-        const isAvailable = await Sharing.isAvailableAsync();
-        if (isAvailable) {
-          await Sharing.shareAsync(file.uri);
-        } else {
-          mostrarMensaje("El archivo se generó, pero no hay opciones de compartir disponibles", "error");
-        }
-      }
-
+      await exportPdfFromHtml(html);
       mostrarMensaje("PDF generado correctamente", "success");
     } catch (error) {
       console.error("Error exportando PDF:", error);
@@ -272,7 +213,20 @@ const HistorialBitacorasScreen: React.FC<Props> = ({ navigation }) => {
     }
   };
 
-  const handleLimpiarFiltros = () => {
+  const handleExportarBitacoraPDF = async (bitacora: BitacoraEnriquecida) => {
+    try {
+      setExportandoBitacoraId(bitacora.id);
+      await exportPdfFromHtml(buildBitacoraIndividualPdf(bitacora));
+      mostrarMensaje("PDF de bitácora generado correctamente", "success");
+    } catch (error) {
+      console.error("Error exportando bitácora PDF:", error);
+      mostrarMensaje("No se pudo generar el PDF de la bitácora", "error");
+    } finally {
+      setExportandoBitacoraId(null);
+    }
+  };
+
+  const limpiarFiltros = () => {
     setFechaDesde("");
     setFechaHasta("");
     setConductorSeleccionadoId(null);
@@ -280,375 +234,228 @@ const HistorialBitacorasScreen: React.FC<Props> = ({ navigation }) => {
     mostrarMensaje("Filtros limpiados correctamente", "success");
   };
 
+  const cerrarBitacoraPendiente = async (bitacora: BitacoraEnriquecida) => {
+    const cerrar = async () => {
+      try {
+        setCerrandoBitacoraId(bitacora.id);
+
+        const observacionCierre =
+          "[Cierre admin]: Bitácora cerrada desde historial porque el conductor/vehículo ya figura disponible.";
+        const observaciones = bitacora.observaciones?.trim()
+          ? `${bitacora.observaciones.trim()}\n${observacionCierre}`
+          : observacionCierre;
+
+        await updateDoc(doc(db, "bitacoras", bitacora.id), {
+          estadoViaje: "finalizado",
+          fechaLlegada: bitacora.fechaLlegada ?? serverTimestamp(),
+          kmFin: bitacora.kmFin ?? bitacora.kmInicio,
+          observaciones,
+        });
+
+        const sincronizaciones = await Promise.allSettled([
+          updateDoc(doc(db, "conductores", bitacora.conductorId), {
+            tieneViajeActivo: false,
+            viajeActivoId: null,
+          }),
+          updateDoc(doc(db, "vehiculos", bitacora.vehiculoId), {
+            disponible: true,
+            estado: "disponible",
+            conductorId: null,
+            viajeActivoId: null,
+          }),
+        ]);
+
+        const falloSincronizacion = sincronizaciones.some(
+          (resultado) => resultado.status === "rejected"
+        );
+
+        if (falloSincronizacion) {
+          mostrarMensaje(
+            "La bitácora se cerró, pero no se pudo sincronizar conductor o vehículo.",
+            "error"
+          );
+          return;
+        }
+
+        mostrarMensaje("Bitácora cerrada correctamente", "success");
+      } catch (error) {
+        console.error("Error cerrando bitácora:", error);
+        mostrarMensaje("No se pudo cerrar la bitácora", "error");
+      } finally {
+        setCerrandoBitacoraId(null);
+      }
+    };
+
+    if (Platform.OS === "web") {
+      await cerrar();
+      return;
+    }
+
+    Alert.alert(
+      "Cerrar bitácora",
+      "Se marcará como finalizada y se mantendrá conductor/vehículo disponibles. ¿Deseas continuar?",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Cerrar", style: "destructive", onPress: cerrar },
+      ]
+    );
+  };
+
   return (
-    <View className="flex-1 bg-gray-50">
-      {/* Mensaje flotante de éxito/error */}
+    <View className="flex-1 bg-slate-100">
       {mensaje.visible && (
-        <View 
-          className={`absolute top-4 left-4 right-4 z-50 p-4 rounded-2xl flex-row items-center ${
-            mensaje.tipo === "success" ? "bg-green-50 border-l-4 border-green-400" : "bg-red-50 border-l-4 border-red-400"
-          }`}
-          style={{
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.3,
-            shadowRadius: 8,
-            elevation: 10,
-          }}
-        >
-          <Text className="text-2xl mr-3">
-            {mensaje.tipo === "success" ? "✅" : "⚠️"}
-          </Text>
-          <View className="flex-1">
-            <Text className={`text-sm font-bold ${
-              mensaje.tipo === "success" ? "text-green-800" : "text-red-800"
-            }`}>
-              {mensaje.tipo === "success" ? "¡Éxito!" : "Error"}
-            </Text>
-            <Text className={`text-xs mt-1 opacity-90 ${
-              mensaje.tipo === "success" ? "text-green-800" : "text-red-800"
-            }`}>
-              {mensaje.texto}
-            </Text>
-          </View>
-        </View>
+        <InfoBox
+          title={mensaje.tipo === "success" ? "Listo" : "Aviso"}
+          text={mensaje.texto}
+          tone={mensaje.tipo === "success" ? "green" : "red"}
+          icon={mensaje.tipo === "success" ? "checkmark-circle-outline" : "alert-circle-outline"}
+        />
       )}
 
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-      >
-        {/* Header */}
-        <View className="bg-purple-600 pt-6 pb-8 px-6 rounded-b-3xl mb-6"
-          style={{
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.2,
-            shadowRadius: 8,
-            elevation: 8,
-          }}
-        >
-          <Text className="text-white text-2xl font-bold">
-            📋 Historial de Bitácoras
-          </Text>
-          <Text className="text-purple-100 text-sm mt-2">
-            Consulta y filtra registros de viajes
-          </Text>
-        </View>
+      <ScrollView showsVerticalScrollIndicator={false}>
+        <ScreenHeader
+          title="Historial de bitácoras"
+          subtitle="Consulta y exportación"
+          icon="clipboard-outline"
+          tone="blue"
+        />
 
-        <View className="px-6">
-          {/* Sección de Filtros */}
-          <View className="bg-white rounded-2xl p-5 mb-4"
-            style={{
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.1,
-              shadowRadius: 8,
-              elevation: 4,
-            }}
-          >
-            <Text className="text-gray-800 text-lg font-bold mb-4">
-              🔍 Filtros de Búsqueda
-            </Text>
+        <View className="px-6 py-6">
+          <Card>
+            <SectionTitle title="Filtros" subtitle="Puedes combinar fechas, conductor y vehículo." />
+            <TextField
+              label="Fecha desde (DD/MM/AAAA)"
+              value={fechaDesde}
+              onChangeText={setFechaDesde}
+              placeholder="Ej: 01/11/2025"
+            />
+            <TextField
+              label="Fecha hasta (DD/MM/AAAA)"
+              value={fechaHasta}
+              onChangeText={setFechaHasta}
+              placeholder="Ej: 30/11/2025"
+            />
 
-            {/* Filtros de fecha */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                📅 Fecha desde (YYYY-MM-DD)
-              </Text>
-              <TextInput
-                value={fechaDesde}
-                onChangeText={setFechaDesde}
-                placeholder="Ej: 2025-11-01"
-                placeholderTextColor="#9CA3AF"
-                className="border-2 border-gray-200 rounded-xl px-4 py-3 text-gray-800 bg-gray-50"
-                style={{ fontSize: 16 }}
-              />
-            </View>
+            <Text className="mb-2 text-sm font-semibold text-slate-700">Conductor</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-4">
+              <Chip label="Todos" selected={!conductorSeleccionadoId} onPress={() => setConductorSeleccionadoId(null)} />
+              {conductores.map((conductor) => (
+                <Chip
+                  key={conductor.id}
+                  label={conductor.nombreCompleto}
+                  selected={conductorSeleccionadoId === conductor.id}
+                  onPress={() => setConductorSeleccionadoId(conductor.id)}
+                />
+              ))}
+            </ScrollView>
 
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                📅 Fecha hasta (YYYY-MM-DD)
-              </Text>
-              <TextInput
-                value={fechaHasta}
-                onChangeText={setFechaHasta}
-                placeholder="Ej: 2025-11-30"
-                placeholderTextColor="#9CA3AF"
-                className="border-2 border-gray-200 rounded-xl px-4 py-3 text-gray-800 bg-gray-50"
-                style={{ fontSize: 16 }}
-              />
-            </View>
+            <Text className="mb-2 text-sm font-semibold text-slate-700">Vehículo</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-4">
+              <Chip label="Todos" selected={!vehiculoSeleccionadoId} onPress={() => setVehiculoSeleccionadoId(null)} />
+              {vehiculos.map((vehiculo) => (
+                <Chip
+                  key={vehiculo.id}
+                  label={`${vehiculo.modelo} - ${vehiculo.placa}`}
+                  selected={vehiculoSeleccionadoId === vehiculo.id}
+                  onPress={() => setVehiculoSeleccionadoId(vehiculo.id)}
+                />
+              ))}
+            </ScrollView>
 
-            {/* Filtro por conductor */}
-            <View className="mb-4">
-              <Text className="text-gray-800 text-base font-bold mb-2">
-                👤 Filtrar por Conductor
-              </Text>
-              <View className="bg-purple-50 border border-purple-200 rounded-xl p-3 mb-3">
-                <Text className="text-purple-800 text-sm">
-                  Seleccionado: <Text className="font-bold">{nombreConductorSeleccionado}</Text>
-                </Text>
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                className="mb-2"
-              >
-                {conductores.map((c) => (
-                  <TouchableOpacity
-                    key={c.id}
-                    onPress={() => setConductorSeleccionadoId(c.id)}
-                    activeOpacity={0.7}
-                    className={`mr-2 px-4 py-2 rounded-xl ${
-                      conductorSeleccionadoId === c.id
-                        ? 'bg-purple-500'
-                        : 'bg-gray-200'
-                    }`}
-                  >
-                    <Text className={`text-sm font-semibold ${
-                      conductorSeleccionadoId === c.id
-                        ? 'text-white'
-                        : 'text-gray-700'
-                    }`}>
-                      {c.nombreCompleto}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-              {conductorSeleccionadoId && (
-                <TouchableOpacity
-                  onPress={() => setConductorSeleccionadoId(null)}
-                  activeOpacity={0.7}
-                  className="bg-red-100 border border-red-300 rounded-xl py-2 px-4 mt-2"
-                >
-                  <Text className="text-red-700 text-sm font-semibold text-center">
-                    ✕ Quitar filtro de conductor
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
+            <AppButton
+              title="Limpiar filtros"
+              icon="refresh-outline"
+              tone="slate"
+              variant="soft"
+              onPress={limpiarFiltros}
+            />
+          </Card>
 
-            {/* Filtro por vehículo */}
-            <View className="mb-4">
-              <Text className="text-gray-800 text-base font-bold mb-2">
-                🚗 Filtrar por Vehículo
-              </Text>
-              <View className="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-3">
-                <Text className="text-blue-800 text-sm">
-                  Seleccionado: <Text className="font-bold">{descripcionVehiculoSeleccionado}</Text>
-                </Text>
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                className="mb-2"
-              >
-                {vehiculos.map((v) => {
-                  const desc = `${v.modelo} - ${v.placa}`;
-                  return (
-                    <TouchableOpacity
-                      key={v.id}
-                      onPress={() => setVehiculoSeleccionadoId(v.id)}
-                      activeOpacity={0.7}
-                      className={`mr-2 px-4 py-2 rounded-xl ${
-                        vehiculoSeleccionadoId === v.id
-                          ? 'bg-blue-500'
-                          : 'bg-gray-200'
-                      }`}
-                    >
-                      <Text className={`text-sm font-semibold ${
-                        vehiculoSeleccionadoId === v.id
-                          ? 'text-white'
-                          : 'text-gray-700'
-                      }`}>
-                        {desc}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-              {vehiculoSeleccionadoId && (
-                <TouchableOpacity
-                  onPress={() => setVehiculoSeleccionadoId(null)}
-                  activeOpacity={0.7}
-                  className="bg-red-100 border border-red-300 rounded-xl py-2 px-4 mt-2"
-                >
-                  <Text className="text-red-700 text-sm font-semibold text-center">
-                    ✕ Quitar filtro de vehículo
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {/* Botón limpiar filtros */}
-            <TouchableOpacity
-              onPress={handleLimpiarFiltros}
-              activeOpacity={0.7}
-              className="bg-gray-600 rounded-xl py-3 px-4"
-              style={{
-                shadowColor: '#4B5563',
-                shadowOffset: { width: 0, height: 2 },
-                shadowOpacity: 0.2,
-                shadowRadius: 4,
-                elevation: 3,
-              }}
-            >
-              <Text className="text-white text-base font-bold text-center">
-                🔄 Limpiar todos los filtros
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Lista de resultados */}
           {cargando ? (
-            <View className="py-12">
-              <ActivityIndicator size="large" color="#9333EA" />
-              <Text className="text-gray-500 text-center mt-4">
-                Cargando bitácoras...
-              </Text>
+            <View className="items-center py-12">
+              <ActivityIndicator size="large" color="#0369a1" />
+              <Text className="mt-4 text-slate-500">Cargando bitácoras...</Text>
             </View>
           ) : (
             <>
-              {/* Contador de resultados */}
-              <View className="bg-green-50 border border-green-200 rounded-xl p-4 mb-4">
-                <Text className="text-green-800 text-base font-semibold text-center">
-                  📊 {bitacorasFiltradas.length} bitácora(s) encontrada(s)
-                </Text>
-              </View>
-
+              <SectionTitle title={`${bitacorasFiltradas.length} resultado(s)`} />
               {bitacorasFiltradas.length === 0 ? (
-                <View className="bg-yellow-50 border border-yellow-200 rounded-xl p-6 mb-4">
-                  <Text className="text-yellow-800 text-center text-base">
-                    ⚠️ No hay bitácoras con los filtros actuales
-                  </Text>
-                </View>
+                <EmptyState title="No hay bitácoras con los filtros actuales" icon="search-outline" />
               ) : (
-                bitacorasFiltradas.map((b) => {
-                  const checklistOk =
-                    b.checklistSalida &&
-                    b.checklistSalida.licenciaVigente &&
-                    b.checklistSalida.herramientasAccesorios &&
-                    b.checklistSalida.inspeccionTecnica &&
-                    b.checklistSalida.buenEstadoVehiculo;
-
-                  const estadoEnCurso = b.estadoViaje === "enCurso";
-
+                bitacorasFiltradas.map((bitacora) => {
+                  const estadoEnCurso = bitacora.estadoViaje === "enCurso";
                   return (
-                    <View
-                      key={b.id}
-                      className="bg-white rounded-2xl p-5 mb-4"
-                      style={{
-                        shadowColor: '#000',
-                        shadowOffset: { width: 0, height: 2 },
-                        shadowOpacity: 0.1,
-                        shadowRadius: 8,
-                        elevation: 4,
-                      }}
-                    >
-                      {/* Estado Badge */}
-                      <View className={`self-start px-3 py-1 rounded-full mb-3 ${
-                        estadoEnCurso ? 'bg-orange-100' : 'bg-green-100'
-                      }`}>
-                        <Text className={`text-xs font-bold ${
-                          estadoEnCurso ? 'text-orange-700' : 'text-green-700'
-                        }`}>
-                          {estadoEnCurso ? '🔴 EN CURSO' : '✅ FINALIZADO'}
-                        </Text>
+                    <Card key={bitacora.id}>
+                      <View className="mb-3 flex-row items-start justify-between">
+                        <View className="flex-1 pr-3">
+                          <Text className="text-base font-bold text-slate-900">
+                            {bitacora.nombreConductor}
+                          </Text>
+                          <Text className="mt-1 text-sm text-slate-500">
+                            {bitacora.vehiculoDescripcion}
+                          </Text>
+                        </View>
+                        <StatusBadge
+                          label={estadoEnCurso ? "EN CURSO" : "FINALIZADO"}
+                          tone={estadoEnCurso ? "amber" : "green"}
+                        />
                       </View>
-
-                      {/* Info principal */}
-                      <Text className="text-gray-800 text-base font-bold mb-1">
-                        👤 {b.nombreConductor}
+                      <Text className="text-sm text-slate-700">{bitacora.motivo}</Text>
+                      <Text className="mt-1 text-xs text-slate-500">
+                        Destino: {bitacora.destino || "No registrado"}
                       </Text>
-                      <Text className="text-gray-600 text-sm mb-3">
-                        🚗 {b.vehiculoDescripcion}
+                      <Text className="mt-3 text-xs text-slate-500">
+                        Salida: {formatearFecha(bitacora.fechaSalida)}
+                      </Text>
+                      <Text className="mt-1 text-xs text-slate-500">
+                        Kilómetros: {bitacora.kmInicio}
+                        {bitacora.kmFin ? ` -> ${bitacora.kmFin}` : ""}
                       </Text>
 
-                      {/* Detalles */}
-                      <View className="border-t border-gray-200 pt-3 space-y-2">
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">📅 Salida:</Text>
-                          <Text className="text-gray-800 text-xs flex-1 font-medium">
-                            {formatearFecha(b.fechaSalida)}
-                          </Text>
-                        </View>
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">📅 Llegada:</Text>
-                          <Text className="text-gray-800 text-xs flex-1 font-medium">
-                            {b.fechaLlegada ? formatearFecha(b.fechaLlegada) : "-"}
-                          </Text>
-                        </View>
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">📝 Motivo:</Text>
-                          <Text className="text-gray-800 text-xs flex-1 font-medium">
-                            {b.motivo}
-                          </Text>
-                        </View>
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">🛣️ Kilómetros:</Text>
-                          <Text className="text-gray-800 text-xs flex-1 font-medium">
-                            {b.kmInicio}{b.kmFin ? ` → ${b.kmFin}` : ''}
-                          </Text>
-                        </View>
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">⛽ Combustible:</Text>
-                          <Text className="text-gray-800 text-xs flex-1 font-medium">
-                            {b.combustibleMonto != null ? b.combustibleMonto : "-"}
-                          </Text>
-                        </View>
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">🧾 Nº Factura:</Text>
-                          <Text className="text-gray-800 text-xs flex-1 font-medium">
-                            {b.combustibleFactura ?? "-"}
-                          </Text>
-                        </View>
-                        <View className="flex-row">
-                          <Text className="text-gray-500 text-xs w-28">✓ Checklist:</Text>
-                          <Text className={`text-xs flex-1 font-bold ${
-                            checklistOk ? 'text-green-600' : 'text-red-600'
-                          }`}>
-                            {checklistOk ? "Completo" : "Incompleto"}
-                          </Text>
-                        </View>
+                      <View className="mt-4 gap-3">
+                        <AppButton
+                          title="Exportar bitácora"
+                          icon="document-text-outline"
+                          tone="blue"
+                          variant="soft"
+                          loading={exportandoBitacoraId === bitacora.id}
+                          onPress={() => handleExportarBitacoraPDF(bitacora)}
+                        />
+                        {estadoEnCurso && (
+                          <AppButton
+                            title="Cerrar bitácora"
+                            icon="checkmark-done-outline"
+                            tone="amber"
+                            variant="soft"
+                            loading={cerrandoBitacoraId === bitacora.id}
+                            onPress={() => cerrarBitacoraPendiente(bitacora)}
+                          />
+                        )}
                       </View>
-                    </View>
+                    </Card>
                   );
                 })
               )}
 
-              {/* Botón exportar PDF */}
               {bitacorasFiltradas.length > 0 && (
-                <TouchableOpacity
+                <AppButton
+                  title="Exportar historial PDF"
+                  icon="documents-outline"
+                  tone="blue"
                   onPress={handleExportarPDF}
-                  activeOpacity={0.7}
-                  className="bg-blue-600 rounded-xl py-4 px-4 mb-4"
-                  style={{
-                    shadowColor: '#2563EB',
-                    shadowOffset: { width: 0, height: 4 },
-                    shadowOpacity: 0.3,
-                    shadowRadius: 8,
-                    elevation: 6,
-                  }}
-                >
-                  <Text className="text-white text-base font-bold text-center">
-                    📄 Exportar / Imprimir PDF
-                  </Text>
-                </TouchableOpacity>
+                />
               )}
             </>
           )}
 
-          {/* Botón volver */}
-          <TouchableOpacity
+          <AppButton
+            title="Volver"
+            icon="arrow-back-outline"
+            tone="slate"
+            variant="soft"
             onPress={() => navigation.goBack()}
-            activeOpacity={0.7}
-            className="bg-gray-200 rounded-xl py-4 px-4 mb-6"
-          >
-            <Text className="text-gray-700 text-base font-bold text-center">
-              ← Volver
-            </Text>
-          </TouchableOpacity>
+            className="mt-3"
+          />
         </View>
       </ScrollView>
     </View>

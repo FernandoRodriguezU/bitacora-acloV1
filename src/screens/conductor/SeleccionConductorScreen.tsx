@@ -1,18 +1,21 @@
-// src/screens/conductor/SeleccionConductorScreen.tsx
 import React from "react";
-import {
-  View,
-  Text,
-  ActivityIndicator,
-  FlatList,
-  TouchableOpacity,
-  ScrollView,
-} from "react-native";
+import { ActivityIndicator, FlatList, ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../../context/AuthContext";
 import { useConductoresActivos } from "../../hooks/useConductores";
 import { Conductor } from "../../types/conductor";
-import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { RootStackParamList } from "../../navigation/AppNavigator";
+import {
+  AppButton,
+  Card,
+  EmptyState,
+  FlowSteps,
+  InfoBox,
+  ScreenHeader,
+  SectionTitle,
+  StatusBadge,
+} from "../../components/ui/AppUI";
 
 type Props = NativeStackScreenProps<RootStackParamList, "ConductorHome">;
 
@@ -22,93 +25,48 @@ const SeleccionConductorScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleSeleccionConductor = (conductor: Conductor) => {
     if (conductor.tieneViajeActivo && conductor.viajeActivoId) {
-      // Tiene viaje activo → ir a ViajeEnCurso
       navigation.navigate("ViajeEnCurso", {
         conductorId: conductor.id,
         conductorNombre: conductor.nombreCompleto,
         viajeActivoId: conductor.viajeActivoId,
       });
-    } else {
-      // No tiene viaje activo → ir a seleccionar vehículo
-      navigation.navigate("SeleccionVehiculo", {
-        conductorId: conductor.id,
-        conductorNombre: conductor.nombreCompleto,
-      });
+      return;
     }
+
+    navigation.navigate("SeleccionVehiculo", {
+      conductorId: conductor.id,
+      conductorNombre: conductor.nombreCompleto,
+    });
   };
 
   return (
-    <View className="flex-1 bg-gray-50">
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-      >
-        {/* Header */}
-        <View 
-          className="bg-green-600 pt-12 pb-8 px-6 rounded-b-3xl mb-6"
-          style={{
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.2,
-            shadowRadius: 8,
-            elevation: 8,
-          }}
-        >
-          {/* Avatar y bienvenida */}
-          <View className="flex-row items-center mb-4">
-            <View 
-              className="w-16 h-16 rounded-full bg-white/20 items-center justify-center mr-4"
-              style={{
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 2 },
-                shadowOpacity: 0.15,
-                shadowRadius: 4,
-                elevation: 4,
-              }}
-            >
-              <Text className="text-3xl">🚗</Text>
-            </View>
-            <View className="flex-1">
-              <Text className="text-white/80 text-sm font-medium">
-                Bienvenido
-              </Text>
-              <Text className="text-white text-xl font-bold mt-1">
-                Conductor
-              </Text>
-            </View>
+    <View className="flex-1 bg-slate-100">
+      <ScrollView showsVerticalScrollIndicator={false}>
+        <ScreenHeader title="Selecciona tu perfil" subtitle="Flujo de conductor" icon="id-card-outline">
+          <View className="rounded-xl bg-white/10 p-3">
+            <Text className="text-sm font-medium text-white">{user?.email ?? "Sin correo"}</Text>
           </View>
+        </ScreenHeader>
 
-          {/* Info de usuario */}
-          <View className="bg-white/10 rounded-xl p-3 mt-2">
-            <View className="flex-row items-center">
-              <Text className="text-white/70 text-xs mr-2">📧</Text>
-              <Text className="text-white text-sm font-medium">
-                {user?.email ?? "Sin correo"}
-              </Text>
-            </View>
-          </View>
-        </View>
+        <View className="px-6 py-6">
+          <FlowSteps currentStep={1} steps={["Conductor", "Vehículo", "Salida"]} />
 
-        <View className="px-6">
-          {/* Título de sección */}
-          <Text className="text-gray-800 text-lg font-bold mb-4">
-            👤 Selecciona tu Perfil
-          </Text>
+          <SectionTitle
+            title="Conductores activos"
+            subtitle="Continúa un viaje activo o inicia uno nuevo."
+          />
 
-          {/* Lista de conductores */}
           {loading ? (
-            <View className="py-12">
-              <ActivityIndicator size="large" color="#16A34A" />
-              <Text className="text-gray-500 text-center mt-4">
-                Cargando conductores...
-              </Text>
+            <View className="items-center py-12">
+              <ActivityIndicator size="large" color="#047857" />
+              <Text className="mt-4 text-slate-500">Cargando conductores...</Text>
             </View>
           ) : conductores.length === 0 ? (
-            <View className="bg-yellow-50 border border-yellow-200 rounded-xl p-6 mb-4">
-              <Text className="text-yellow-800 text-center text-base">
-                ⚠️ No hay conductores activos disponibles
-              </Text>
-            </View>
+            <EmptyState
+              title="No hay conductores activos"
+              text="Comunícate con administración para habilitar perfiles."
+              icon="people-outline"
+            />
           ) : (
             <FlatList
               data={conductores}
@@ -116,118 +74,47 @@ const SeleccionConductorScreen: React.FC<Props> = ({ navigation }) => {
               scrollEnabled={false}
               renderItem={({ item }) => {
                 const tieneViaje = item.tieneViajeActivo;
-                
+
                 return (
                   <TouchableOpacity
                     onPress={() => handleSeleccionConductor(item)}
-                    activeOpacity={0.7}
-                    className="bg-white rounded-2xl p-5 mb-4"
-                    style={{
-                      shadowColor: '#000',
-                      shadowOffset: { width: 0, height: 2 },
-                      shadowOpacity: 0.1,
-                      shadowRadius: 8,
-                      elevation: 4,
-                    }}
+                    activeOpacity={0.8}
                   >
-                    {/* Header del conductor */}
-                    <View className="flex-row items-center justify-between mb-3">
-                      <View className="flex-1 flex-row items-center">
-                        <View className="w-12 h-12 rounded-full bg-green-100 items-center justify-center mr-3">
-                          <Text className="text-2xl">👤</Text>
-                        </View>
-                        <View className="flex-1">
-                          <Text className="text-gray-800 text-lg font-bold">
-                            {item.nombreCompleto}
-                          </Text>
-                          <Text className="text-gray-500 text-sm">
-                            Conductor activo
-                          </Text>
-                        </View>
+                    <Card className="flex-row items-center">
+                      <View className="mr-4 h-11 w-11 items-center justify-center rounded-xl bg-emerald-50">
+                        <Ionicons name="person-outline" size={21} color="#047857" />
                       </View>
-
-                      {/* Badge de estado */}
-                      <View className={`px-3 py-1 rounded-full ${
-                        tieneViaje ? 'bg-orange-100' : 'bg-green-100'
-                      }`}>
-                        <Text className={`text-xs font-bold ${
-                          tieneViaje ? 'text-orange-700' : 'text-green-700'
-                        }`}>
-                          {tieneViaje ? '🔴 EN VIAJE' : '✅ DISPONIBLE'}
+                      <View className="flex-1">
+                        <Text className="text-base font-bold text-slate-900">
+                          {item.nombreCompleto}
+                        </Text>
+                        <Text className="mt-1 text-sm text-slate-500">
+                          {tieneViaje ? "Tiene un viaje en curso" : "Sin viaje activo"}
                         </Text>
                       </View>
-                    </View>
-
-                    {/* Información adicional */}
-                    <View className="border-t border-gray-200 pt-3 mt-2">
-                      <View className="flex-row items-center">
-                        <Text className="text-gray-500 text-sm mr-2">Estado:</Text>
-                        <Text className={`text-sm font-semibold ${
-                          tieneViaje ? 'text-orange-600' : 'text-green-600'
-                        }`}>
-                          {tieneViaje ? 'Tiene viaje en curso' : 'Sin viaje activo'}
-                        </Text>
-                      </View>
-                      
-                      {/* Indicador visual de acción */}
-                      <View className="flex-row items-center justify-between mt-3">
-                        <Text className="text-gray-600 text-sm">
-                          {tieneViaje ? '📍 Continuar viaje' : '🚀 Iniciar nuevo viaje'}
-                        </Text>
-                        <Text className="text-green-600 text-xl">›</Text>
-                      </View>
-                    </View>
+                      <StatusBadge
+                        label={tieneViaje ? "EN VIAJE" : "DISPONIBLE"}
+                        tone={tieneViaje ? "amber" : "green"}
+                      />
+                    </Card>
                   </TouchableOpacity>
                 );
               }}
             />
           )}
 
-          {/* Info adicional */}
-          <View className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-4">
-            <View className="flex-row">
-              <Text className="text-blue-600 text-lg mr-2">ℹ️</Text>
-              <View className="flex-1">
-                <Text className="text-blue-800 text-sm font-semibold mb-1">
-                  Información
-                </Text>
-                <Text className="text-blue-700 text-xs">
-                  Selecciona tu perfil para continuar con un viaje en curso o iniciar uno nuevo
-                </Text>
-              </View>
-            </View>
-          </View>
+          <InfoBox
+            title="Información"
+            text="Selecciona tu perfil para continuar con un viaje pendiente o iniciar uno nuevo."
+          />
 
-          {/* Botón cerrar sesión */}
-          <TouchableOpacity
+          <AppButton
+            title="Cerrar sesión"
+            icon="log-out-outline"
+            tone="red"
+            variant="soft"
             onPress={logout}
-            activeOpacity={0.7}
-            className="bg-red-500 rounded-xl py-4 items-center justify-center mb-6"
-            style={{
-              shadowColor: '#EF4444',
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: 0.3,
-              shadowRadius: 8,
-              elevation: 6,
-            }}
-          >
-            <View className="flex-row items-center">
-              <Text className="text-2xl mr-2">🚪</Text>
-              <Text className="text-white text-base font-bold">
-                Cerrar Sesión
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Footer */}
-          <View className="items-center py-4">
-            <Text className="text-gray-400 text-xs">
-              Fundación ACLO © 2025
-            </Text>
-            <Text className="text-gray-400 text-xs mt-1">
-              Sistema de Bitácora Digital
-            </Text>
-          </View>
+          />
         </View>
       </ScrollView>
     </View>

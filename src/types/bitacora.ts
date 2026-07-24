@@ -12,7 +12,10 @@ export interface Bitacora {
   estadoViaje: EstadoViaje;
   kmInicio: number;
   kmFin: number | null;
+  destino?: string;
   motivo: string;
+  actividadRealizada?: string;
+  informeFinal?: string;
   observaciones: string;
   acompananteInterno: string;
   acompananteExterno: string;

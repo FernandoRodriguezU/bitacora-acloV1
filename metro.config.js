@@ -6,5 +6,5 @@ const { withNativeWind } = require("nativewind/metro");
 const config = getDefaultConfig(__dirname);
 
 module.exports = withNativeWind(config, {
-  input: "./global.css", // 👈 ruta a tu CSS
+  input: "./global.css", 
 });

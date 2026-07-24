@@ -1,114 +1,86 @@
-// src/screens/conductor/RegistroBitacoraScreen.tsx
 import React, { useState } from "react";
-import {
-  View,
-  Text,
-  TextInput,
-  Switch,
-  Alert,
-  ActivityIndicator,
-  ScrollView,
-  TouchableOpacity,
-} from "react-native";
+import { ActivityIndicator, Alert, ScrollView, Switch, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { addDoc, collection, doc, serverTimestamp, updateDoc } from "firebase/firestore";
 import { RootStackParamList } from "../../navigation/AppNavigator";
 import { db } from "../../config/firebaseConfig";
-import {
-  addDoc,
-  collection,
-  doc,
-  serverTimestamp,
-  updateDoc,
-} from "firebase/firestore";
+import { AppButton, Card, FlowSteps, InfoBox, ScreenHeader, SectionTitle, TextField } from "../../components/ui/AppUI";
 
 type Props = NativeStackScreenProps<RootStackParamList, "RegistroBitacora">;
 
+const checklistLabels = [
+  "Licencia vigente",
+  "Herramientas y accesorios auxiliares",
+  "Inspección técnica vehicular",
+  "Buen estado general del vehículo",
+];
+
 const RegistroBitacoraScreen: React.FC<Props> = ({ route, navigation }) => {
-  const { conductorId, conductorNombre, vehiculoId, vehiculoDescripcion } =
-    route.params;
+  const { conductorId, conductorNombre, vehiculoId, vehiculoDescripcion } = route.params;
 
-  // Datos básicos
-  const [kmInicio, setKmInicio] = useState<string>("");
-  const [motivo, setMotivo] = useState<string>("");
-  const [observaciones, setObservaciones] = useState<string>("");
-  const [acompananteInterno, setAcompananteInterno] = useState<string>("");
-  const [acompananteExterno, setAcompananteExterno] = useState<string>("");
-  const [aceptaTerminos, setAceptaTerminos] = useState<boolean>(false);
+  const [kmInicio, setKmInicio] = useState("");
+  const [destino, setDestino] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [actividadRealizada, setActividadRealizada] = useState("");
+  const [observaciones, setObservaciones] = useState("");
+  const [acompananteInterno, setAcompananteInterno] = useState("");
+  const [acompananteExterno, setAcompananteExterno] = useState("");
+  const [aceptaTerminos, setAceptaTerminos] = useState(false);
+  const [checklist, setChecklist] = useState([false, false, false, false]);
+  const [combustibleMonto, setCombustibleMonto] = useState("");
+  const [combustibleFactura, setCombustibleFactura] = useState("");
+  const [guardando, setGuardando] = useState(false);
 
-  // ✅ Checklist de salida
-  const [chkLicencia, setChkLicencia] = useState<boolean>(false);
-  const [chkHerramientas, setChkHerramientas] = useState<boolean>(false);
-  const [chkInspeccion, setChkInspeccion] = useState<boolean>(false);
-  const [chkBuenEstado, setChkBuenEstado] = useState<boolean>(false);
-
-  // ⛽ Combustible
-  const [combustibleMonto, setCombustibleMonto] = useState<string>("");
-  const [combustibleFactura, setCombustibleFactura] = useState<string>("");
-
-  const [guardando, setGuardando] = useState<boolean>(false);
+  const toggleChecklist = (index: number) => {
+    setChecklist((current) => current.map((value, i) => (i === index ? !value : value)));
+  };
 
   const handleGuardar = async () => {
-    // Validaciones básicas
     if (!kmInicio || isNaN(Number(kmInicio))) {
-      Alert.alert("❌ Error", "Ingresa un kilómetro inicial válido.");
+      Alert.alert("Error", "Ingresa un kilometraje inicial válido.");
       return;
     }
 
     if (!motivo.trim()) {
-      Alert.alert("❌ Error", "Ingresa un motivo del viaje.");
+      Alert.alert("Error", "Ingresa un motivo del viaje.");
+      return;
+    }
+
+    if (!destino.trim()) {
+      Alert.alert("Error", "Ingresa el destino o lugar del viaje.");
+      return;
+    }
+
+    if (!actividadRealizada.trim()) {
+      Alert.alert("Error", "Ingresa la actividad o trabajo a realizar.");
       return;
     }
 
     if (acompananteExterno.trim() && !aceptaTerminos) {
-      Alert.alert(
-        "⚠️ Aviso",
-        "Debes aceptar los términos si registras un acompañante externo."
-      );
+      Alert.alert("Aviso", "Debes aceptar la autorización si registras un acompañante externo.");
       return;
     }
 
-    // ✅ Checklist completo
-    if (!chkLicencia || !chkHerramientas || !chkInspeccion || !chkBuenEstado) {
-      Alert.alert(
-        "⚠️ Checklist incompleto",
-        "Debes marcar los 4 puntos del checklist de salida."
-      );
+    if (checklist.some((item) => !item)) {
+      Alert.alert("Checklist incompleto", "Debes marcar los 4 puntos del checklist de salida.");
       return;
     }
 
-    // ⛽ Si hay combustible, debe haber número de factura
     if (combustibleMonto.trim() && !combustibleFactura.trim()) {
-      Alert.alert(
-        "⛽ Datos de combustible",
-        "Ingresaste combustible cargado, por favor ingresa también el número de factura."
-      );
+      Alert.alert("Datos de combustible", "Ingresa también el número de factura o recibo.");
       return;
     }
 
-    // Opcional: validar que combustibleMonto sea numérico si se completa
-    if (
-      combustibleMonto.trim() &&
-      isNaN(Number(combustibleMonto.trim()))
-    ) {
-      Alert.alert(
-        "⛽ Datos de combustible",
-        "El monto de combustible debe ser un número."
-      );
+    if (combustibleMonto.trim() && isNaN(Number(combustibleMonto.trim()))) {
+      Alert.alert("Datos de combustible", "El monto de combustible en Bs debe ser un número.");
       return;
     }
 
     try {
       setGuardando(true);
+      const combustibleNumero = combustibleMonto.trim() ? Number(combustibleMonto.trim()) : null;
+      const combustibleFacturaValor = combustibleMonto.trim() ? combustibleFactura.trim() || null : null;
 
-      const combustibleNumero = combustibleMonto.trim()
-        ? Number(combustibleMonto.trim())
-        : null;
-
-      const combustibleFacturaValor = combustibleMonto.trim()
-        ? combustibleFactura.trim() || null
-        : null;
-
-      // 1. Crear bitácora
       const bitacoraRef = await addDoc(collection(db, "bitacoras"), {
         conductorId,
         vehiculoId,
@@ -116,424 +88,155 @@ const RegistroBitacoraScreen: React.FC<Props> = ({ route, navigation }) => {
         estadoViaje: "enCurso",
         kmInicio: Number(kmInicio),
         kmFin: null,
+        destino: destino.trim(),
         motivo: motivo.trim(),
+        actividadRealizada: actividadRealizada.trim(),
+        informeFinal: "",
         observaciones: observaciones.trim(),
         acompananteInterno: acompananteInterno.trim(),
         acompananteExterno: acompananteExterno.trim(),
         aceptaTerminos,
-
-        // ✅ Guardar checklist
         checklistSalida: {
-          licenciaVigente: chkLicencia,
-          herramientasAccesorios: chkHerramientas,
-          inspeccionTecnica: chkInspeccion,
-          buenEstadoVehiculo: chkBuenEstado,
+          licenciaVigente: checklist[0],
+          herramientasAccesorios: checklist[1],
+          inspeccionTecnica: checklist[2],
+          buenEstadoVehiculo: checklist[3],
         },
-
-        // ⛽ Guardar combustible
         combustibleMonto: combustibleNumero,
         combustibleFactura: combustibleFacturaValor,
       });
 
       const viajeId = bitacoraRef.id;
-
-      // 2. Actualizar conductor
-      const conductorRef = doc(db, "conductores", conductorId);
-      await updateDoc(conductorRef, {
+      await updateDoc(doc(db, "conductores", conductorId), {
         tieneViajeActivo: true,
         viajeActivoId: viajeId,
       });
-
-      // 3. Actualizar vehículo
-      const vehiculoRef = doc(db, "vehiculos", vehiculoId);
-      await updateDoc(vehiculoRef, {
+      await updateDoc(doc(db, "vehiculos", vehiculoId), {
         disponible: false,
         estado: "ocupado",
         conductorId,
         viajeActivoId: viajeId,
       });
 
-      Alert.alert(
-        "✅ ¡Viaje iniciado!",
-        "La bitácora se ha registrado correctamente y el viaje ha comenzado.",
-        [
-          {
-            text: "Continuar",
-            onPress: () => {
-              // 4. Ir a la pantalla de Viaje en Curso
-              navigation.reset({
-                index: 0,
-                routes: [
-                  {
-                    name: "ViajeEnCurso",
-                    params: {
-                      conductorId,
-                      conductorNombre,
-                      viajeActivoId: viajeId,
-                    },
-                  },
-                ],
-              });
-            },
+      Alert.alert("Viaje iniciado", "La bitácora se registró correctamente.", [
+        {
+          text: "Continuar",
+          onPress: () => {
+            navigation.reset({
+              index: 0,
+              routes: [
+                {
+                  name: "ViajeEnCurso",
+                  params: { conductorId, conductorNombre, viajeActivoId: viajeId },
+                },
+              ],
+            });
           },
-        ]
-      );
+        },
+      ]);
     } catch (error) {
       console.error("Error guardando bitácora:", error);
-      Alert.alert("❌ Error", "No se pudo registrar la bitácora. Intenta nuevamente.");
+      Alert.alert("Error", "No se pudo registrar la bitácora. Intenta nuevamente.");
     } finally {
       setGuardando(false);
     }
   };
 
   return (
-    <View className="flex-1 bg-gray-50">
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-      >
-        {/* Header */}
-        <View 
-          className="bg-green-600 pt-12 pb-8 px-6 rounded-b-3xl mb-6"
-          style={{
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.2,
-            shadowRadius: 8,
-            elevation: 8,
-          }}
-        >
-          {/* Título principal */}
-          <View className="flex-row items-center mb-4">
-            <View 
-              className="w-16 h-16 rounded-full bg-white/20 items-center justify-center mr-4"
-              style={{
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 2 },
-                shadowOpacity: 0.15,
-                shadowRadius: 4,
-                elevation: 4,
-              }}
-            >
-              <Text className="text-3xl">📋</Text>
-            </View>
-            <View className="flex-1">
-              <Text className="text-white/80 text-sm font-medium">
-                Paso 3 de 3
-              </Text>
-              <Text className="text-white text-xl font-bold mt-1">
-                Registro de Bitácora
-              </Text>
-            </View>
+    <View className="flex-1 bg-slate-100">
+      <ScrollView showsVerticalScrollIndicator={false}>
+        <ScreenHeader title="Registro de bitácora" subtitle="Paso 3 de 3" icon="clipboard-outline">
+          <View className="rounded-xl bg-white/10 p-3">
+            <Text className="text-sm text-white">
+              <Text className="font-semibold">Conductor:</Text> {conductorNombre}
+            </Text>
+            <Text className="mt-1 text-sm text-white">
+              <Text className="font-semibold">Vehículo:</Text> {vehiculoDescripcion}
+            </Text>
           </View>
+        </ScreenHeader>
 
-          {/* Info del viaje */}
-          <View className="bg-white/10 rounded-xl p-3 mt-2">
-            <View className="flex-row items-center mb-2">
-              <Text className="text-white/70 text-xs mr-2">👤</Text>
-              <Text className="text-white text-sm">
-                <Text className="font-semibold">Conductor:</Text> {conductorNombre}
-              </Text>
-            </View>
-            <View className="flex-row items-center">
-              <Text className="text-white/70 text-xs mr-2">🚗</Text>
-              <Text className="text-white text-sm">
-                <Text className="font-semibold">Vehículo:</Text> {vehiculoDescripcion}
-              </Text>
-            </View>
-          </View>
-        </View>
+        <View className="px-6 py-6">
+          <FlowSteps currentStep={3} steps={["Conductor", "Vehículo", "Salida"]} />
 
-        <View className="px-6">
-          {/* ✅ Checklist de salida */}
-          <View 
-            className="bg-white rounded-2xl p-5 mb-5"
-            style={{
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.1,
-              shadowRadius: 8,
-              elevation: 4,
-            }}
-          >
-            <View className="flex-row items-center mb-4">
-              <Text className="text-2xl mr-2">✅</Text>
-              <Text className="text-gray-800 text-lg font-bold">
-                Checklist de Salida
-              </Text>
-            </View>
+          <Card>
+            <SectionTitle title="Checklist de salida" />
+            {checklistLabels.map((label, index) => (
+              <View
+                key={label}
+                className="flex-row items-center justify-between border-b border-slate-100 py-3"
+              >
+                <Text className="mr-3 flex-1 text-sm text-slate-700">{label}</Text>
+                <Switch
+                  value={checklist[index]}
+                  onValueChange={() => toggleChecklist(index)}
+                  trackColor={{ false: "#cbd5e1", true: "#86efac" }}
+                  thumbColor={checklist[index] ? "#047857" : "#f8fafc"}
+                />
+              </View>
+            ))}
+          </Card>
 
-            {/* Item 1 */}
-            <View className="flex-row items-center mb-3 pb-3 border-b border-gray-100">
-              <Switch
-                value={chkLicencia}
-                onValueChange={setChkLicencia}
-                trackColor={{ false: '#D1D5DB', true: '#86EFAC' }}
-                thumbColor={chkLicencia ? '#16A34A' : '#9CA3AF'}
-              />
-              <Text className="ml-3 text-gray-700 text-sm flex-1">
-                Licencia vigente
-              </Text>
-              {chkLicencia && <Text className="text-green-600 text-lg">✓</Text>}
-            </View>
+          <Card>
+            <SectionTitle title="Datos del viaje" />
+            <TextField label="Kilometraje inicial *" value={kmInicio} onChangeText={setKmInicio} keyboardType="numeric" placeholder="Ej: 15000" />
+            <TextField label="Destino o lugar del viaje *" value={destino} onChangeText={setDestino} placeholder="Ej: Comunidad San Pedro" />
+            <TextField label="Motivo del viaje *" value={motivo} onChangeText={setMotivo} placeholder="Ej: Reunión en oficina central" />
+            <TextField
+              label="Actividad a realizar *"
+              value={actividadRealizada}
+              onChangeText={setActividadRealizada}
+              multiline
+              numberOfLines={3}
+              placeholder="Describe el trabajo, visita, entrega o gestión que se realizará"
+              style={{ minHeight: 90, textAlignVertical: "top" }}
+            />
+            <TextField
+              label="Observaciones"
+              value={observaciones}
+              onChangeText={setObservaciones}
+              multiline
+              numberOfLines={3}
+              placeholder="Notas adicionales sobre el viaje"
+              style={{ minHeight: 90, textAlignVertical: "top" }}
+            />
+            <TextField label="Acompañante interno" value={acompananteInterno} onChangeText={setAcompananteInterno} placeholder="Nombre del acompañante" />
+            <TextField label="Acompañante externo" value={acompananteExterno} onChangeText={setAcompananteExterno} placeholder="Nombre del acompañante externo" />
 
-            {/* Item 2 */}
-            <View className="flex-row items-center mb-3 pb-3 border-b border-gray-100">
-              <Switch
-                value={chkHerramientas}
-                onValueChange={setChkHerramientas}
-                trackColor={{ false: '#D1D5DB', true: '#86EFAC' }}
-                thumbColor={chkHerramientas ? '#16A34A' : '#9CA3AF'}
-              />
-              <Text className="ml-3 text-gray-700 text-sm flex-1">
-                Herramientas / accesorios auxiliares
+            <View className="flex-row items-center rounded-xl border border-sky-200 bg-sky-50 p-3">
+              <Text className="mr-3 flex-1 text-xs text-sky-800">
+                Confirmo autorización para acompañante externo
               </Text>
-              {chkHerramientas && <Text className="text-green-600 text-lg">✓</Text>}
-            </View>
-
-            {/* Item 3 */}
-            <View className="flex-row items-center mb-3 pb-3 border-b border-gray-100">
-              <Switch
-                value={chkInspeccion}
-                onValueChange={setChkInspeccion}
-                trackColor={{ false: '#D1D5DB', true: '#86EFAC' }}
-                thumbColor={chkInspeccion ? '#16A34A' : '#9CA3AF'}
-              />
-              <Text className="ml-3 text-gray-700 text-sm flex-1">
-                Inspección técnica vehicular
-              </Text>
-              {chkInspeccion && <Text className="text-green-600 text-lg">✓</Text>}
-            </View>
-
-            {/* Item 4 */}
-            <View className="flex-row items-center">
-              <Switch
-                value={chkBuenEstado}
-                onValueChange={setChkBuenEstado}
-                trackColor={{ false: '#D1D5DB', true: '#86EFAC' }}
-                thumbColor={chkBuenEstado ? '#16A34A' : '#9CA3AF'}
-              />
-              <Text className="ml-3 text-gray-700 text-sm flex-1">
-                Buen estado general del vehículo
-              </Text>
-              {chkBuenEstado && <Text className="text-green-600 text-lg">✓</Text>}
-            </View>
-          </View>
-
-          {/* Datos del viaje */}
-          <View 
-            className="bg-white rounded-2xl p-5 mb-5"
-            style={{
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.1,
-              shadowRadius: 8,
-              elevation: 4,
-            }}
-          >
-            <View className="flex-row items-center mb-4">
-              <Text className="text-2xl mr-2">📍</Text>
-              <Text className="text-gray-800 text-lg font-bold">
-                Datos del Viaje
-              </Text>
-            </View>
-
-            {/* Kilometraje inicial */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Kilometraje inicial *
-              </Text>
-              <TextInput
-                value={kmInicio}
-                onChangeText={setKmInicio}
-                keyboardType="numeric"
-                placeholder="Ej: 15000"
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
-              />
-            </View>
-
-            {/* Motivo */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Motivo del viaje *
-              </Text>
-              <TextInput
-                value={motivo}
-                onChangeText={setMotivo}
-                placeholder="Ej: Reunión en oficina central"
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
-              />
-            </View>
-
-            {/* Observaciones */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Observaciones
-              </Text>
-              <TextInput
-                value={observaciones}
-                onChangeText={setObservaciones}
-                multiline
-                numberOfLines={3}
-                placeholder="Notas adicionales sobre el viaje..."
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
-                style={{ minHeight: 80, textAlignVertical: 'top' }}
-              />
-            </View>
-
-            {/* Acompañante interno */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Acompañante interno
-              </Text>
-              <TextInput
-                value={acompananteInterno}
-                onChangeText={setAcompananteInterno}
-                placeholder="Nombre del acompañante"
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
-              />
-            </View>
-
-            {/* Acompañante externo */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Acompañante externo
-              </Text>
-              <TextInput
-                value={acompananteExterno}
-                onChangeText={setAcompananteExterno}
-                placeholder="Nombre del acompañante externo"
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
-              />
-            </View>
-
-            {/* Términos */}
-            <View className="flex-row items-center bg-blue-50 border border-blue-200 rounded-xl p-3">
               <Switch
                 value={aceptaTerminos}
                 onValueChange={setAceptaTerminos}
-                trackColor={{ false: '#D1D5DB', true: '#93C5FD' }}
-                thumbColor={aceptaTerminos ? '#3B82F6' : '#9CA3AF'}
-              />
-              <Text className="ml-3 text-blue-800 text-xs flex-1">
-                Acepto términos para acompañante externo
-              </Text>
-            </View>
-          </View>
-
-          {/* ⛽ Combustible */}
-          <View 
-            className="bg-white rounded-2xl p-5 mb-5"
-            style={{
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.1,
-              shadowRadius: 8,
-              elevation: 4,
-            }}
-          >
-            <View className="flex-row items-center mb-4">
-              <Text className="text-2xl mr-2">⛽</Text>
-              <View className="flex-1">
-                <Text className="text-gray-800 text-lg font-bold">
-                  Combustible
-                </Text>
-                <Text className="text-gray-500 text-xs mt-1">
-                  Opcional - Solo si cargaste combustible
-                </Text>
-              </View>
-            </View>
-
-            {/* Monto */}
-            <View className="mb-4">
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Combustible cargado (monto o litros)
-              </Text>
-              <TextInput
-                value={combustibleMonto}
-                onChangeText={setCombustibleMonto}
-                keyboardType="numeric"
-                placeholder="Ej: 150"
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
+                trackColor={{ false: "#cbd5e1", true: "#93c5fd" }}
+                thumbColor={aceptaTerminos ? "#0369a1" : "#f8fafc"}
               />
             </View>
+          </Card>
 
-            {/* Factura */}
-            <View>
-              <Text className="text-gray-700 text-sm font-semibold mb-2">
-                Número de factura
-              </Text>
-              <TextInput
-                value={combustibleFactura}
-                onChangeText={setCombustibleFactura}
-                keyboardType="numeric"
-                placeholder="Ej: 123456"
-                placeholderTextColor="#9CA3AF"
-                className="bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-gray-800"
-              />
-            </View>
-          </View>
+          <Card>
+            <SectionTitle title="Combustible" subtitle="Opcional, solo si cargaste combustible." />
+            <TextField label="Monto de combustible (Bs)" value={combustibleMonto} onChangeText={setCombustibleMonto} keyboardType="numeric" placeholder="Ej: 150" />
+            <TextField label="Número de factura o recibo" value={combustibleFactura} onChangeText={setCombustibleFactura} keyboardType="numeric" placeholder="Ej: 123456" />
+          </Card>
 
-          {/* Info adicional */}
-          <View className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 mb-5">
-            <View className="flex-row">
-              <Text className="text-yellow-600 text-lg mr-2">⚠️</Text>
-              <View className="flex-1">
-                <Text className="text-yellow-800 text-sm font-semibold mb-1">
-                  Importante
-                </Text>
-                <Text className="text-yellow-700 text-xs">
-                  Asegúrate de completar todos los campos obligatorios (*) y el checklist antes de iniciar el viaje.
-                </Text>
-              </View>
-            </View>
-          </View>
+          <InfoBox
+            title="Importante"
+            text="Completa los campos obligatorios y el checklist antes de iniciar el viaje."
+            tone="amber"
+            icon="alert-circle-outline"
+          />
 
-          {/* Botón Guardar */}
           {guardando ? (
-            <View className="bg-green-600 rounded-xl py-6 items-center justify-center mb-6">
-              <ActivityIndicator size="large" color="#FFFFFF" />
-              <Text className="text-white text-sm font-semibold mt-3">
-                Guardando bitácora...
-              </Text>
+            <View className="mb-6 items-center rounded-xl bg-emerald-700 py-5">
+              <ActivityIndicator color="#fff" />
+              <Text className="mt-2 text-sm font-semibold text-white">Guardando bitácora...</Text>
             </View>
           ) : (
-            <TouchableOpacity
-              onPress={handleGuardar}
-              activeOpacity={0.7}
-              className="bg-green-600 rounded-xl py-4 items-center justify-center mb-6"
-              style={{
-                shadowColor: '#16A34A',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.3,
-                shadowRadius: 8,
-                elevation: 6,
-              }}
-            >
-              <View className="flex-row items-center">
-                <Text className="text-2xl mr-2">🚀</Text>
-                <Text className="text-white text-base font-bold">
-                  Guardar e Iniciar Viaje
-                </Text>
-              </View>
-            </TouchableOpacity>
+            <AppButton title="Guardar e iniciar viaje" icon="play-outline" onPress={handleGuardar} />
           )}
-
-          {/* Footer */}
-          <View className="items-center py-4 mb-6">
-            <Text className="text-gray-400 text-xs">
-              Fundación ACLO © 2025
-            </Text>
-            <Text className="text-gray-400 text-xs mt-1">
-              Sistema de Bitácora Digital
-            </Text>
-          </View>
         </View>
       </ScrollView>
     </View>

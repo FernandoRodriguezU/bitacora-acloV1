@@ -1,5 +1,4 @@
-// App.tsx
-import "./global.css"; // 👈 con ./ mejor
+import "./global.css";
 
 import React, { useEffect, useState } from "react";
 import { StatusBar } from "react-native";
@@ -13,7 +12,7 @@ const App: React.FC = () => {
   useEffect(() => {
     const timer = setTimeout(() => {
       setShowSplash(false);
-    }, 5000);
+    }, 2200);
 
     return () => clearTimeout(timer);
   }, []);
@@ -24,7 +23,7 @@ const App: React.FC = () => {
 
   return (
     <>
-      <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+      <StatusBar barStyle="dark-content" backgroundColor="#f1f5f9" />
       <AuthProvider>
         <AppNavigator />
       </AuthProvider>
